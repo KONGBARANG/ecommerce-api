@@ -1,5 +1,6 @@
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { QRCodeSVG } from "qrcode.react";
 
 const API_URL = "http://127.0.0.1:8000/api";
 
@@ -27,6 +28,22 @@ function Checkout({ cart, setCart, setPage }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState(null);
+  const [paymentLoading, setPaymentLoading] = useState(false);
+  const [paymentError, setPaymentError] = useState("");
+  const [qrExpired, setQrExpired] = useState(false);
+  const [expiredPaymentChecked, setExpiredPaymentChecked] = useState(false);
+
+  useEffect(() => {
+    const expiresAt = success?.payment?.expires_at;
+    if (!expiresAt) return;
+
+    const timeout = setTimeout(
+      () => setQrExpired(true),
+      Math.max(0, new Date(expiresAt).getTime() - Date.now())
+    );
+
+    return () => clearTimeout(timeout);
+  }, [success?.payment?.expires_at]);
 
   // Calculate subtotal
   const subtotal = cart.reduce((total, item) => {
@@ -47,6 +64,84 @@ function Checkout({ cart, setCart, setPage }) {
       ...form,
       [e.target.name]: e.target.value,
     });
+  }
+
+  async function createPayment(orderId) {
+    setPaymentLoading(true);
+    setPaymentError("");
+
+    try {
+      const response = await fetch(`${API_URL}/payments`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({ order_id: orderId }),
+      });
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.message || "Failed to create Bakong QR.");
+      }
+
+      setQrExpired(false);
+      setExpiredPaymentChecked(false);
+      setSuccess((current) =>
+        current ? { ...current, payment: data.payment } : current
+      );
+    } catch (err) {
+      setPaymentError(err.message);
+    } finally {
+      setPaymentLoading(false);
+    }
+  }
+
+  async function verifyPayment() {
+    if (!success?.payment?.id) return;
+
+    const qrWasExpired =
+      success.payment.expires_at &&
+      new Date(success.payment.expires_at).getTime() <= Date.now();
+
+    setPaymentLoading(true);
+    setPaymentError("");
+
+    try {
+      const response = await fetch(
+        `${API_URL}/payments/${success.payment.id}/verify`,
+        {
+          method: "POST",
+          headers: { Accept: "application/json" },
+        }
+      );
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.message || "Could not verify the payment.");
+      }
+
+      if (data.payment) {
+        setSuccess((current) =>
+          current
+            ? {
+                ...current,
+                payment: data.payment,
+                order: {
+                  ...current.order,
+                  payment_status: data.payment.payment_status,
+                },
+              }
+            : current
+        );
+      } else if (data.payment_status === "pending" && qrWasExpired) {
+        setExpiredPaymentChecked(true);
+      }
+    } catch (err) {
+      setPaymentError(err.message);
+    } finally {
+      setPaymentLoading(false);
+    }
   }
 
   // Submit Order
@@ -87,9 +182,12 @@ function Checkout({ cart, setCart, setPage }) {
         );
       }
 
-      setSuccess(data.order);
+      setSuccess({ order: data.order, payment: null });
       setCart([]);
 
+      if (data.order.payment_method === "khqr") {
+        await createPayment(data.order.id);
+      }
     } catch (err) {
       setError(err.message);
     } finally {
@@ -99,24 +197,89 @@ function Checkout({ cart, setCart, setPage }) {
 
   // Order success
   if (success) {
+    const order = success.order;
+    const paymentStatus = success.payment?.payment_status || order.payment_status;
+    const usesBakong = order.payment_method === "khqr";
+
     return (
       <div className="max-w-xl mx-auto mt-12 bg-white p-8 rounded-2xl shadow text-center">
-        <div className="text-green-600 text-5xl mb-4">✓</div>
+        <div className={`text-5xl mb-4 ${paymentStatus === "paid" ? "text-green-600" : "text-blue-600"}`}>
+          {paymentStatus === "paid" ? "✓" : "•"}
+        </div>
 
         <h2 className="text-2xl font-bold">
-          Order Successful!
+          {paymentStatus === "paid" ? "Payment Confirmed" : "Order Created"}
         </h2>
 
         <p className="text-gray-500 mt-2">
-          Your order has been created.
+          {paymentStatus === "paid"
+            ? "Bakong confirmed your payment."
+            : usesBakong
+              ? "Your order has been created. Complete payment to confirm it."
+              : "Your order has been placed. Payment will be collected on delivery."}
         </p>
 
         <div className="bg-gray-50 p-4 rounded-xl mt-6 text-left">
-          <p>Order Number: <b>{success.order_number}</b></p>
-          <p>Total: <b>${Number(success.total_amount).toFixed(2)}</b></p>
-          <p>Payment: <b>{success.payment_method}</b></p>
-          <p>Payment Status: <b>{success.payment_status}</b></p>
+          <p>Order Number: <b>{order.order_number}</b></p>
+          <p>Total: <b>${Number(order.total_amount).toFixed(2)}</b></p>
+          <p>Payment: <b>{order.payment_method}</b></p>
+          <p>Payment Status: <b>{paymentStatus}</b></p>
         </div>
+
+        {usesBakong && (
+          <div className="mt-6">
+            {success.payment?.qr_string ? (
+              <>
+                <p className="font-semibold mb-3">Scan with a Bakong-enabled banking app</p>
+                <div className="flex justify-center">
+                  <QRCodeSVG value={success.payment.qr_string} size={240} />
+                </div>
+                <p className="text-sm text-gray-500 mt-3">
+                  Amount: {success.payment.amount} {success.payment.currency}
+                </p>
+                {success.payment.expires_at && (
+                  <p className="text-xs text-gray-500 mt-1">
+                    QR expires: {new Date(success.payment.expires_at).toLocaleString()}
+                  </p>
+                )}
+                {paymentStatus !== "paid" && qrExpired && !expiredPaymentChecked && (
+                  <p className="text-sm text-amber-700 mt-3">
+                    QR expired. Check its payment status before requesting a replacement.
+                  </p>
+                )}
+                {paymentStatus !== "paid" && qrExpired && expiredPaymentChecked && (
+                    <button
+                      onClick={() => createPayment(order.id)}
+                      disabled={paymentLoading}
+                      className="mt-4 ml-2 bg-gray-700 hover:bg-gray-800 disabled:bg-gray-400 text-white px-6 py-3 rounded-lg"
+                    >
+                      {paymentLoading ? "Refreshing..." : "Refresh expired QR"}
+                    </button>
+                  )}
+                {paymentStatus !== "paid" && (
+                  <button
+                    onClick={verifyPayment}
+                    disabled={paymentLoading}
+                    className="mt-4 bg-blue-700 hover:bg-blue-800 disabled:bg-gray-400 text-white px-6 py-3 rounded-lg"
+                  >
+                    {paymentLoading ? "Checking..." : "I have paid - Check payment"}
+                  </button>
+                )}
+              </>
+            ) : (
+              <button
+                onClick={() => createPayment(order.id)}
+                disabled={paymentLoading}
+                className="mt-4 bg-blue-700 hover:bg-blue-800 disabled:bg-gray-400 text-white px-6 py-3 rounded-lg"
+              >
+                {paymentLoading ? "Creating QR..." : "Create Bakong QR"}
+              </button>
+            )}
+            {paymentError && (
+              <p className="text-red-600 mt-3" role="alert">{paymentError}</p>
+            )}
+          </div>
+        )}
 
         <button
           onClick={() => setPage("home")}

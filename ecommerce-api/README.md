@@ -66,9 +66,22 @@ Endpoints ខាងក្រោមប្រើ prefix `/api` ហើយ response 
 | `GET` | `/api/orders` | បង្ហាញ orders ទាំងអស់ រួមទាំង items និងផលិតផល |
 | `POST` | `/api/orders` | បង្កើតការបញ្ជាទិញថ្មី |
 | `GET` | `/api/payments` | បង្ហាញ payments ទាំងអស់ និងលេខ order |
-| `POST` | `/api/payments` | បង្កើត payment ដែលមានស្ថានភាព `pending` សម្រាប់ order |
+| `POST` | `/api/payments` | បង្កើត dynamic KHQR សម្រាប់ order និងបង្ហាញ QR payload |
+| `POST` | `/api/payments/{id}/verify` | ផ្ទៀងផ្ទាត់ស្ថានភាពជាមួយ Bakong ហើយកត់ត្រា paid ប្រសិនបើទិន្នន័យត្រូវគ្នា |
 
-> **ចំណាំ៖** `GET /api/orders` បង្ហាញព័ត៌មានអតិថិជនរបស់ orders ទាំងអស់ ហើយបច្ចុប្បន្នមិនទាន់មាន authentication ទេ។ ប្រើសម្រាប់ development/testing ប៉ុណ្ណោះ; មុន deploy ត្រូវដាក់ admin authentication និង authorization។
+> **ចំណាំ៖** `GET /api/orders` បង្ហាញព័ត៌មានអតិថិជនរបស់ orders ទាំងអស់។ Endpoints orders និង payments បច្ចុប្បន្នមិនទាន់មាន authentication/authorization ទេ ហើយ verification មានតែ rate limit ប៉ុណ្ណោះ។ ប្រើសម្រាប់ development/testing; មុន deploy ត្រូវដាក់ authentication និងកំណត់សិទ្ធិឱ្យត្រឹមត្រូវ។
+
+### កំណត់ Bakong
+
+ដាក់ `BAKONG_API_TOKEN` និង `BAKONG_ACCOUNT_ID` ក្នុង `.env`។ បញ្ជាក់ `BAKONG_MERCHANT_NAME` និង `BAKONG_MERCHANT_CITY` ឱ្យត្រូវនឹងព័ត៌មានគណនី។ API URL ដើមប្រើ Bakong Production ដើម្បីឱ្យអាចផ្ទៀងផ្ទាត់ការទូទាត់ពិត៖
+
+```dotenv
+BAKONG_API_URL=https://api-bakong.nbc.gov.kh/v1
+BAKONG_CURRENCY=USD
+BAKONG_QR_EXPIRY_MINUTES=10
+```
+
+សម្រាប់ SIT/testing ប្តូរ `BAKONG_API_URL` ទៅ `https://sit-api-bakong.nbc.gov.kh/v1` ហើយប្រើ token ដែលត្រូវនឹងបរិស្ថាននោះ។ កុំដាក់ token ក្នុង frontend ឬ commit `.env`។
 
 ### ឧទាហរណ៍៖ បង្កើតការបញ្ជាទិញ
 
@@ -147,7 +160,16 @@ Accept: application/json
 }
 ```
 
-API នឹងបង្កើត payment ដោយយក `payment_method` និងចំនួនទឹកប្រាក់ពី order។ `transaction_id` និង `paid_at` នឹងនៅជា `null` ខណៈ payment ស្ថិតក្នុង `pending`; បើ payment មួយកំពុង `pending` រួច API នឹងប្រើ record ដដែលវិញ ហើយបើ order បានបង់រួច នឹងត្រឡប់ HTTP `422`។ មុខងារនេះគ្រាន់តែបង្កើត payment record ប៉ុណ្ណោះ—មិនទាន់ភ្ជាប់ payment gateway ឬបញ្ជាក់ការទូទាត់ពិតទេ។
+API នឹងបង្កើត KHQR dynamic តាមចំនួនសរុបរបស់ order។ Response មាន `payment.qr_string` ដែល frontend អាចបង្ហាញជារូប QR; `qr_md5` ត្រូវប្រើ server-side សម្រាប់ផ្ទៀងផ្ទាត់។ បើ payment `pending` ដែល QR មិនទាន់ផុតកំណត់មានរួច API នឹងប្រើ record ដដែលវិញ។ បើ QR ផុតកំណត់ វានឹងបង្កើត payment record ថ្មី ដោយរក្សាទុក record ចាស់ ដើម្បីកុំឱ្យបាត់ QR ដែលអាចត្រូវបានបង់រួច។
+
+ពេលអតិថិជនបាន scan និងបង់ប្រាក់រួច ហៅ verify ខាងក្រោម។ បើ QR ផុតកំណត់ ត្រូវ verify វាមុនស្នើ QR ថ្មី៖
+
+```http
+POST /api/payments/1/verify
+Accept: application/json
+```
+
+Server នឹងសួរ Bakong ដោយ `qr_md5` ហើយកំណត់ order/payment ជា `paid` តែពេល Bakong បញ្ជាក់ transaction, ចំនួនប្រាក់, currency និងអ្នកទទួលត្រូវគ្នា។ Token រក្សាទុកតែនៅ server ក្នុង `.env`។
 
 ## តេស្ត
 

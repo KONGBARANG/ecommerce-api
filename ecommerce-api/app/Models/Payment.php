@@ -13,10 +13,15 @@ class Payment extends Model
         'transaction_id',
         'payment_status',
         'paid_at',
+        'qr_string',
+        'qr_md5',
+        'currency',
+        'expires_at',
     ];
 
     protected $casts = [
         'paid_at' => 'datetime',
+        'expires_at' => 'datetime',
     ];
 
     public function order()

@@ -12,3 +12,5 @@ Route::get('/orders', [OrderController::class, 'index']);
 Route::get('/payments', [PaymentController::class, 'index']);
 Route::post('/orders', [OrderController::class, 'store']);
 Route::post('/payments', [PaymentController::class, 'store']);
+Route::post('/payments/{payment}/verify', [PaymentController::class, 'verify'])
+    ->middleware('throttle:10,1');
