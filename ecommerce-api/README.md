@@ -7,7 +7,7 @@ REST API សម្រាប់កម្មវិធីហាងអនឡាញ M
 - PHP 8.2+
 - Laravel 12
 - SQLite តាមការកំណត់ដើម (អាចប្តូរទៅ MySQL បាន)
-- Laravel Sanctum មានក្នុង Composer dependencies ប៉ុន្តែ API បច្ចុប្បន្នមិនទាន់បើក authentication ទេ
+- Laravel Sanctum ប្រើសម្រាប់ API authentication តាម Bearer token និងការកំណត់សិទ្ធិ Admin
 
 ## តម្រូវការមុនដំឡើង
 
@@ -63,13 +63,62 @@ Endpoints ខាងក្រោមប្រើ prefix `/api` ហើយ response 
 |---|---|---|
 | `GET` | `/api/categories` | បង្ហាញ category ទាំងអស់ |
 | `GET` | `/api/products` | បង្ហាញផលិតផលទាំងអស់ រួមជាមួយ category |
-| `GET` | `/api/orders` | បង្ហាញ orders ទាំងអស់ រួមទាំង items និងផលិតផល |
-| `POST` | `/api/orders` | បង្កើតការបញ្ជាទិញថ្មី |
-| `GET` | `/api/payments` | បង្ហាញ payments ទាំងអស់ និងលេខ order |
-| `POST` | `/api/payments` | បង្កើត dynamic KHQR សម្រាប់ order និងបង្ហាញ QR payload |
-| `POST` | `/api/payments/{id}/verify` | ផ្ទៀងផ្ទាត់ស្ថានភាពជាមួយ Bakong ហើយកត់ត្រា paid ប្រសិនបើទិន្នន័យត្រូវគ្នា |
+| `POST` | `/api/register` | ចុះឈ្មោះ demo account និងទទួលបាន access token |
+| `POST` | `/api/login` | ចូលគណនី និងទទួលបាន access token |
+| `GET` | `/api/me` | បង្ហាញគណនីដែលបាន login (ត្រូវការ Bearer token) |
+| `PATCH` | `/api/profile` | កែឈ្មោះ និង email របស់គណនី |
+| `POST` | `/api/logout` | ចាកចេញ និងលុប token បច្ចុប្បន្ន |
+| `GET` | `/api/orders` | បង្ហាញ orders របស់គណនីដែលបាន login |
+| `POST` | `/api/orders` | បង្កើត order ថ្មី (ត្រូវការ login) |
+| `GET` | `/api/payments` | បង្ហាញ payments របស់គណនីដែលបាន login |
+| `POST` | `/api/payments` | បង្កើត dynamic KHQR សម្រាប់ order របស់អ្នក |
+| `POST` | `/api/payments/{id}/verify` | ផ្ទៀងផ្ទាត់ស្ថានភាពជាមួយ Bakong |
+| `GET` | `/api/admin/dashboard` | ស្ថិតិការលក់ និងការទូទាត់ (admin only) |
+| `GET` | `/api/admin/orders` | បញ្ជី order និង payment status (admin only) |
+| `GET` | `/api/admin/products` | បញ្ជីផលិតផល (admin only) |
+| `POST` | `/api/admin/products` | បន្ថែមផលិតផល (admin only) |
 
-> **ចំណាំ៖** `GET /api/orders` បង្ហាញព័ត៌មានអតិថិជនរបស់ orders ទាំងអស់។ Endpoints orders និង payments បច្ចុប្បន្នមិនទាន់មាន authentication/authorization ទេ ហើយ verification មានតែ rate limit ប៉ុណ្ណោះ។ ប្រើសម្រាប់ development/testing; មុន deploy ត្រូវដាក់ authentication និងកំណត់សិទ្ធិឱ្យត្រឹមត្រូវ។
+### Register និង Login
+
+គណនី demo ត្រូវការឈ្មោះ, email ទម្រង់ត្រឹមត្រូវ និង password យ៉ាងតិច 8 តួអក្សរ។ មិនមានការផ្ញើ ឬបញ្ជាក់អ៊ីមែលទេ ដូច្នេះអាចប្រើអ៊ីមែលសាកល្បងដូចជា `buyer@example.test`។ ការបន្ថែមផលិតផលទៅ cart អាចធ្វើជា guest បាន ប៉ុន្តែត្រូវ register/login មុនបញ្ជាទិញ។ Frontend រក្សា access token រយៈពេល 7 ថ្ងៃ ហើយផ្ញើវាជា `Authorization: Bearer <token>` ទៅ endpoints ដែលត្រូវការ login។
+
+**សុវត្ថិភាព៖** orders និង payments ត្រូវបានកំណត់ឱ្យអាចមើល/កែបានតែដោយម្ចាស់គណនី។ មុន deploy production សូមពិនិត្យ authentication, HTTPS និងការកំណត់ CORS ឱ្យត្រឹមត្រូវ។
+
+បន្ទាប់ពីទាញយកការកែប្រែនេះ សូមដំណើរការក្នុងថត `ecommerce-api` ដើម្បីបន្ថែម `user_id` ទៅ orders ដែលមានស្រាប់៖
+
+```powershell
+php artisan migrate
+```
+
+### User Profile និង Admin Panel
+
+អ្នកប្រើដែលបាន login អាចចុច **Profile** ដើម្បីកែឈ្មោះ/email និងមើលប្រវត្តិ orders របស់ខ្លួន។ Admin dashboard មាននៅ `http://localhost:5173/admintest`; server ក៏ពិនិត្យ role `is_admin` ដូច្នេះការដឹង URL ឬ credentials ធម្មតាមិនគ្រប់គ្រាន់ដើម្បីចូលបានទេ។
+
+ដើម្បីបង្កើត demo admin សូមកំណត់ `ADMIN_EMAIL` និង `ADMIN_PASSWORD` ក្នុង `.env` ដែលមិនត្រូវ commit រួចរត់៖
+
+```powershell
+php artisan config:clear
+php artisan db:seed --class=AdminSeeder
+```
+
+សម្រាប់ demo អាចប្រើ `admintest@test.com` និង password ដែលបានកំណត់ក្នុង `.env`។ Password `123456` ខ្សោយខ្លាំង—ប្រើតែ local testing ហើយប្តូរជា password ខ្លាំងមុន deploy។
+
+ឧទាហរណ៍បង្កើត demo account៖
+
+```http
+POST /api/register
+Content-Type: application/json
+Accept: application/json
+```
+
+```json
+{
+  "name": "Demo Buyer",
+  "email": "buyer@example.test",
+  "password": "demo-password-123",
+  "password_confirmation": "demo-password-123"
+}
+```
 
 ### កំណត់ Bakong
 
@@ -87,6 +136,7 @@ BAKONG_QR_EXPIRY_MINUTES=10
 
 ```http
 POST /api/orders
+Authorization: Bearer <token>
 Content-Type: application/json
 Accept: application/json
 ```
@@ -122,7 +172,7 @@ Accept: application/json
 | `items.*.product_id` | ត្រូវការ | ID ដែលមានក្នុងតារាង `products` |
 | `items.*.quantity` | ត្រូវការ | ចំនួនគត់ ចាប់ពី 1 ឡើងទៅ និងមិនលើសស្តុក |
 
-ថ្លៃដឹកជញ្ជូន៖ `standard` = $2, `express` = $5, `pickup` = $0។ តម្លៃផលិតផលត្រូវបានយកពី database ខាង server ហើយ total គឺ subtotal បូកថ្លៃដឹកជញ្ជូន។
+សម្រាប់ការសាកល្បង ថ្លៃដឹកជញ្ជូនគ្រប់ជម្រើស (`standard`, `express`, `pickup`) គឺ $0.00។ តម្លៃផលិតផលត្រូវបានយកពី database ខាង server ហើយ total ស្មើនឹង subtotal។
 
 #### Response ពេលជោគជ័យ
 
@@ -134,9 +184,9 @@ HTTP `201 Created`៖
   "order": {
     "order_number": "ORD-A1B2C3D4",
     "customer_name": "Sokha",
-    "total_amount": "22.00",
+    "total_amount": "20.00",
     "delivery_method": "standard",
-    "delivery_fee": "2.00",
+    "delivery_fee": "0.00",
     "payment_method": "khqr",
     "payment_status": "pending",
     "status": "pending"
@@ -150,6 +200,7 @@ HTTP `201 Created`៖
 
 ```http
 POST /api/payments
+Authorization: Bearer <token>
 Content-Type: application/json
 Accept: application/json
 ```
@@ -166,6 +217,7 @@ API នឹងបង្កើត KHQR dynamic តាមចំនួនសរុ�
 
 ```http
 POST /api/payments/1/verify
+Authorization: Bearer <token>
 Accept: application/json
 ```
 

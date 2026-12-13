@@ -1,13 +1,12 @@
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
-
-const API_URL = "http://127.0.0.1:8000/api";
+import { apiRequest } from "../api";
 
 const deliveryOptions = [
-  { value: "standard", label: "Standard Delivery", fee: 2, time: "2–3 days" },
-  { value: "express", label: "Express Delivery", fee: 5, time: "Within 24 hours" },
-  { value: "pickup", label: "Store Pickup", fee: 0, time: "Pick up at store" },
+  { value: "standard", label: "Standard Delivery", time: "2–3 days" },
+  { value: "express", label: "Express Delivery", time: "Within 24 hours" },
+  { value: "pickup", label: "Store Pickup", time: "Pick up at store" },
 ];
 
 const paymentOptions = [
@@ -15,10 +14,10 @@ const paymentOptions = [
   { value: "cod", label: "Cash on Delivery", description: "Pay when receiving products" },
 ];
 
-function Checkout({ cart, setCart, setPage }) {
+function Checkout({ cart, setCart, setPage, user, token }) {
   const [form, setForm] = useState({
-    customer_name: "",
-    customer_email: "",
+    customer_name: user?.name || "",
+    customer_email: user?.email || "",
     customer_phone: "",
     shipping_address: "",
     delivery_method: "standard",
@@ -32,6 +31,7 @@ function Checkout({ cart, setCart, setPage }) {
   const [paymentError, setPaymentError] = useState("");
   const [qrExpired, setQrExpired] = useState(false);
   const [expiredPaymentChecked, setExpiredPaymentChecked] = useState(false);
+  const verificationInFlight = useRef(false);
 
   useEffect(() => {
     const expiresAt = success?.payment?.expires_at;
@@ -50,12 +50,7 @@ function Checkout({ cart, setCart, setPage }) {
     return total + Number(item.price) * item.quantity;
   }, 0);
 
-  // Get selected delivery fee
-  const selectedDelivery = deliveryOptions.find(
-    (option) => option.value === form.delivery_method
-  );
-
-  const deliveryFee = selectedDelivery?.fee || 0;
+  const deliveryFee = 0;
   const total = subtotal + deliveryFee;
 
   // Update form
@@ -71,14 +66,14 @@ function Checkout({ cart, setCart, setPage }) {
     setPaymentError("");
 
     try {
-      const response = await fetch(`${API_URL}/payments`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
+      const response = await apiRequest(
+        "/payments",
+        {
+          method: "POST",
+          body: JSON.stringify({ order_id: orderId }),
         },
-        body: JSON.stringify({ order_id: orderId }),
-      });
+        token
+      );
       const data = await response.json();
 
       if (!response.ok) {
@@ -97,23 +92,27 @@ function Checkout({ cart, setCart, setPage }) {
     }
   }
 
-  async function verifyPayment() {
-    if (!success?.payment?.id) return;
+  const verifyPayment = useCallback(async ({ automatic = false } = {}) => {
+    const payment = success?.payment;
+    if (!payment?.id || verificationInFlight.current) return;
 
     const qrWasExpired =
-      success.payment.expires_at &&
-      new Date(success.payment.expires_at).getTime() <= Date.now();
+      payment.expires_at &&
+      new Date(payment.expires_at).getTime() <= Date.now();
 
-    setPaymentLoading(true);
-    setPaymentError("");
+    verificationInFlight.current = true;
+    if (!automatic) {
+      setPaymentLoading(true);
+      setPaymentError("");
+    }
 
     try {
-      const response = await fetch(
-        `${API_URL}/payments/${success.payment.id}/verify`,
+      const response = await apiRequest(
+        `/payments/${payment.id}/verify`,
         {
           method: "POST",
-          headers: { Accept: "application/json" },
-        }
+        },
+        token
       );
       const data = await response.json();
 
@@ -121,6 +120,7 @@ function Checkout({ cart, setCart, setPage }) {
         throw new Error(data.message || "Could not verify the payment.");
       }
 
+      setPaymentError("");
       if (data.payment) {
         setSuccess((current) =>
           current
@@ -140,9 +140,22 @@ function Checkout({ cart, setCart, setPage }) {
     } catch (err) {
       setPaymentError(err.message);
     } finally {
-      setPaymentLoading(false);
+      verificationInFlight.current = false;
+      if (!automatic) setPaymentLoading(false);
     }
-  }
+  }, [success, token]);
+
+  useEffect(() => {
+    const payment = success?.payment;
+    if (!payment?.id || payment.payment_status === "paid" || qrExpired) return;
+
+    const interval = setInterval(
+      () => verifyPayment({ automatic: true }),
+      15000
+    );
+
+    return () => clearInterval(interval);
+  }, [success?.payment, qrExpired, verifyPayment]);
 
   // Submit Order
   async function handleSubmit(e) {
@@ -150,6 +163,11 @@ function Checkout({ cart, setCart, setPage }) {
 
     if (cart.length === 0) {
       setError("Your cart is empty.");
+      return;
+    }
+
+    if (!token) {
+      setError("Please log in before placing your order.");
       return;
     }
 
@@ -165,14 +183,14 @@ function Checkout({ cart, setCart, setPage }) {
     };
 
     try {
-      const response = await fetch(`${API_URL}/orders`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
+      const response = await apiRequest(
+        "/orders",
+        {
+          method: "POST",
+          body: JSON.stringify(orderData),
         },
-        body: JSON.stringify(orderData),
-      });
+        token
+      );
 
       const data = await response.json();
 
@@ -237,6 +255,11 @@ function Checkout({ cart, setCart, setPage }) {
                 <p className="text-sm text-gray-500 mt-3">
                   Amount: {success.payment.amount} {success.payment.currency}
                 </p>
+                {paymentStatus !== "paid" && (
+                  <p className="text-xs text-gray-500 mt-1">
+                    Payment status is checked automatically every 15 seconds.
+                  </p>
+                )}
                 {success.payment.expires_at && (
                   <p className="text-xs text-gray-500 mt-1">
                     QR expires: {new Date(success.payment.expires_at).toLocaleString()}
@@ -427,7 +450,7 @@ function Checkout({ cart, setCart, setPage }) {
                       </div>
                     </div>
 
-                    <b>${option.fee.toFixed(2)}</b>
+                    <b>${deliveryFee.toFixed(2)}</b>
                   </label>
                 ))}
               </div>

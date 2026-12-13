@@ -13,9 +13,10 @@ use KHQR\Exceptions\KHQRException;
 
 class PaymentController extends Controller
 {
-    public function index()
+    public function index(Request $request)
     {
         return Payment::query()
+            ->whereHas('order', fn ($query) => $query->where('user_id', $request->user()->id))
             ->select([
                 'id',
                 'order_id',
@@ -37,7 +38,7 @@ class PaymentController extends Controller
     public function store(Request $request, BakongPaymentService $bakong)
     {
         $data = $request->validate([
-            'order_id' => 'required|exists:orders,id',
+            'order_id' => 'required|integer',
         ]);
 
         if (
@@ -51,8 +52,9 @@ class PaymentController extends Controller
         }
 
         try {
-            [$payment, $created] = DB::transaction(function () use ($data, $bakong) {
+            [$payment, $created] = DB::transaction(function () use ($data, $bakong, $request) {
                 $order = Order::whereKey($data['order_id'])
+                    ->where('user_id', $request->user()->id)
                     ->lockForUpdate()
                     ->firstOrFail();
 
@@ -119,8 +121,13 @@ class PaymentController extends Controller
         ], $created ? 201 : 200);
     }
 
-    public function verify(Payment $payment, BakongPaymentService $bakong)
+    public function verify(Request $request, Payment $payment, BakongPaymentService $bakong)
     {
+        abort_unless(
+            $payment->order()->where('user_id', $request->user()->id)->exists(),
+            404
+        );
+
         if ($payment->payment_status === 'paid') {
             return response()->json([
                 'message' => 'Payment has already been verified.',

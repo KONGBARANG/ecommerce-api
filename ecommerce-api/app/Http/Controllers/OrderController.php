@@ -11,9 +11,13 @@ use Illuminate\Validation\ValidationException;
 
 class OrderController extends Controller
 {
-    public function index()
+    public function index(Request $request)
     {
-        return Order::with('orderItems.product')
+        return Order::where('user_id', $request->user()->id)
+            ->with([
+                'orderItems.product',
+                'payments:id,order_id,payment_method,amount,currency,payment_status,transaction_id,paid_at,created_at',
+            ])
             ->latest()
             ->get();
     }
@@ -34,18 +38,13 @@ class OrderController extends Controller
             'items.*.quantity' => 'required|integer|min:1',
         ]);
 
-        // Delivery Fee
-        $deliveryFees = [
-            'standard' => 2,
-            'express' => 5,
-            'pickup' => 0,
-        ];
-
-        $deliveryFee = $deliveryFees[$data['delivery_method']];
+        $deliveryFee = 0;
+        $userId = $request->user()->id;
 
         $order = DB::transaction(function () use (
             $data,
-            $deliveryFee
+            $deliveryFee,
+            $userId
         ) {
             $subtotal = 0;
             $orderItems = [];
@@ -82,6 +81,7 @@ class OrderController extends Controller
             // Create Order
             $order = Order::create([
                 'order_number' => 'ORD-' . strtoupper(Str::random(8)),
+                'user_id' => $userId,
 
                 'customer_name' => $data['customer_name'],
                 'customer_email' => $data['customer_email'] ?? null,
